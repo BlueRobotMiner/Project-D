@@ -42,6 +42,12 @@ public class PlayerController : MonoBehaviour
     // Current left/right facing angle, driven by the mouse.
     private float yaw;
 
+    // False while a rewind is driving the player; input is ignored.
+    private bool controlEnabled = true;
+
+    // Other systems (checkpoints) use this to ignore the player mid-rewind/recall.
+    public bool IsInControl => controlEnabled;
+
     private void Awake()
     {
         // Cache components once instead of calling GetComponent every frame.
@@ -66,6 +72,12 @@ public class PlayerController : MonoBehaviour
 
     private void Update()
     {
+        // Input is locked during a rewind; TemporalRecorder moves the player.
+        if (!controlEnabled)
+        {
+            return;
+        }
+
         // Mouse look runs every frame so turning feels responsive.
         HandleLook();
 
@@ -101,6 +113,12 @@ public class PlayerController : MonoBehaviour
 
     private void FixedUpdate()
     {
+        // During a rewind the recorder owns the transform; don't fight it.
+        if (!controlEnabled)
+        {
+            return;
+        }
+
         // Apply mouse yaw during the physics step so the Rigidbody turns cleanly.
         rb.MoveRotation(Quaternion.Euler(0f, yaw, 0f));
 
@@ -140,6 +158,77 @@ public class PlayerController : MonoBehaviour
             moveDir.x * moveSpeed,
             rb.velocity.y,
             moveDir.z * moveSpeed);
+    }
+
+    // Called by TemporalRecorder when a rewind snaps the player to the anchor.
+    public void Teleport(Vector3 position, Quaternion rotation)
+    {
+        // Kill leftover movement so the player doesn't keep sliding after the snap.
+        rb.velocity = Vector3.zero;
+        rb.angularVelocity = Vector3.zero;
+
+        // Move the physics body and the visual transform together.
+        rb.position = position;
+        rb.rotation = rotation;
+        transform.SetPositionAndRotation(position, rotation);
+
+        // Keep mouse look aligned with the new facing, otherwise the next
+        // FixedUpdate would rotate the player back to the old yaw.
+        yaw = rotation.eulerAngles.y;
+
+        // Make raycasts / triggers see the new position immediately.
+        Physics.SyncTransforms();
+    }
+
+    // --- Reverse-scrub support (driven by TemporalRecorder) ---
+
+    public void BeginRewind()
+    {
+        // Lock input and switch to kinematic so gravity/collisions
+        // don't fight the scripted backward path.
+        controlEnabled = false;
+        rb.velocity = Vector3.zero;
+        rb.angularVelocity = Vector3.zero;
+        rb.isKinematic = true;
+    }
+
+    public void RewindTo(Vector3 position, Quaternion rotation)
+    {
+        // Drive the body and transform together so the camera sees it this step.
+        rb.position = position;
+        rb.rotation = rotation;
+        transform.SetPositionAndRotation(position, rotation);
+
+        // Keep facing aligned so control resumes in the right direction.
+        yaw = rotation.eulerAngles.y;
+    }
+
+    public void EndRewind(Vector3 position, Quaternion rotation)
+    {
+        // Land exactly on the anchor, then hand control back.
+        rb.position = position;
+        rb.rotation = rotation;
+        transform.SetPositionAndRotation(position, rotation);
+        yaw = rotation.eulerAngles.y;
+
+        rb.isKinematic = false;
+        rb.velocity = Vector3.zero;
+        rb.angularVelocity = Vector3.zero;
+        controlEnabled = true;
+
+        Physics.SyncTransforms();
+    }
+
+    // Used by PlayerRespawn during the brief disintegration blink.
+    public void SetControlEnabled(bool enabled)
+    {
+        controlEnabled = enabled;
+
+        if (!enabled)
+        {
+            rb.velocity = Vector3.zero;
+            rb.angularVelocity = Vector3.zero;
+        }
     }
 
     private void HandleLook()
@@ -185,8 +274,9 @@ public class PlayerController : MonoBehaviour
 
         foreach (RaycastHit hit in hits)
         {
-            // Skip any collider that belongs to the player.
-            if (hit.collider.transform.IsChildOf(transform))
+            // Skip the player and any Ghost Echo so they don't block the ray.
+            if (hit.collider.transform.IsChildOf(transform) ||
+                hit.collider.GetComponentInParent<GhostEcho>() != null)
             {
                 continue;
             }

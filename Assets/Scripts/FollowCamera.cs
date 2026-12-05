@@ -76,4 +76,19 @@ public class FollowCamera : MonoBehaviour
         Vector3 localOffset = new Vector3(0f, height, -distance);
         return target.position + target.rotation * localOffset;
     }
+
+    // Used during a rewind so the camera stays glued to the reversing player.
+    public void SnapToTarget()
+    {
+        if (target == null)
+        {
+            return;
+        }
+
+        transform.position = GetDesiredPosition();
+        transform.LookAt(target.position + Vector3.up * lookHeight);
+
+        // Kill leftover smoothing so the next frame doesn't drift.
+        followVelocity = Vector3.zero;
+    }
 }

@@ -1,7 +1,9 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // Records the player's transform into a fixed-size ring buffer.
-// This is the "past self" data that the Ghost Echo will replay on the next card.
+// On rewind it scrubs the player backward along that path, then spawns a
+// looping Ghost Echo at the anchor. Echoes are capped and can be frozen.
 // Attach this to the same Player GameObject as PlayerController.
 public class TemporalRecorder : MonoBehaviour
 {
@@ -9,8 +11,22 @@ public class TemporalRecorder : MonoBehaviour
     [Tooltip("Maximum recording length in seconds (GDD: 8-10s).")]
     [SerializeField] private float maxDuration = 8f;
 
-    [Tooltip("Temporary key. GDD uses E / Left Click, but E is currently Interact.")]
+    [Tooltip("Starts a take; pressing again stops and rewinds. Temporary key: GDD uses E/Left Click, but E is Interact.")]
     [SerializeField] private KeyCode recordKey = KeyCode.Q;
+
+    [Header("Rewind")]
+    [Tooltip("How many times faster than real time the player scrubs backward.")]
+    [SerializeField] private float scrubSpeed = 4f;
+
+    [Header("Echoes")]
+    [Tooltip("Maximum looping echoes alive at once. Spawning another replaces the oldest.")]
+    [SerializeField] private int maxActiveEchoes = 2;
+
+    [Tooltip("Seconds an echo stays hidden between loops (hides the snap back to the anchor).")]
+    [SerializeField] private float echoLoopDelay = 1f;
+
+    [Tooltip("Freezes/unfreezes the newest echo in place so it can hold a plate.")]
+    [SerializeField] private KeyCode toggleEchoKey = KeyCode.F;
 
     // One physics sample: where the player was and which way they faced.
     public struct Frame
@@ -30,7 +46,19 @@ public class TemporalRecorder : MonoBehaviour
     private int head;   // index where the NEXT frame will be written
     private int count;  // number of valid frames currently stored
 
+    private PlayerController player;
+    private FollowCamera followCamera;
+
+    // Rewind state.
+    private bool isRewinding;
+    private Frame[] rewindFrames;
+    private float rewindCursor;
+
+    // Active echoes in spawn order (last = newest).
+    private readonly List<GhostEcho> activeEchoes = new List<GhostEcho>();
+
     public bool IsRecording { get; private set; }
+    public bool IsRewinding => isRewinding;
     public bool HasRecording => count > 0;
 
     // Anchor = where the player stood the moment recording started.
@@ -44,6 +72,9 @@ public class TemporalRecorder : MonoBehaviour
 
     private void Awake()
     {
+        player = GetComponent<PlayerController>();
+        followCamera = FindObjectOfType<FollowCamera>();
+
         // Enough slots to hold maxDuration seconds at the current physics rate.
         int capacity = Mathf.Max(2, Mathf.CeilToInt(maxDuration / Time.fixedDeltaTime));
         buffer = new Frame[capacity];
@@ -51,12 +82,24 @@ public class TemporalRecorder : MonoBehaviour
 
     private void Update()
     {
-        // Q starts a fresh take, or stops the current one.
+        // F works at any time: freeze / unfreeze the newest echo.
+        if (Input.GetKeyDown(toggleEchoKey))
+        {
+            ToggleNewestEcho();
+        }
+
+        // Don't start a new take while the player is scrubbing backward.
+        if (isRewinding)
+        {
+            return;
+        }
+
+        // Q: start a take, or finish it and rewind.
         if (Input.GetKeyDown(recordKey))
         {
             if (IsRecording)
             {
-                StopRecording();
+                FinishTake();
             }
             else
             {
@@ -67,6 +110,12 @@ public class TemporalRecorder : MonoBehaviour
 
     private void FixedUpdate()
     {
+        if (isRewinding)
+        {
+            StepRewind();
+            return;
+        }
+
         // Sample once per physics step while recording.
         if (IsRecording)
         {
@@ -91,6 +140,7 @@ public class TemporalRecorder : MonoBehaviour
         Debug.Log($"Recording started. Anchor at {AnchorPosition}.");
     }
 
+    // Stops sampling without rewinding (kept for future cancel/UI logic).
     public void StopRecording()
     {
         if (!IsRecording)
@@ -99,7 +149,39 @@ public class TemporalRecorder : MonoBehaviour
         }
 
         IsRecording = false;
-        Debug.Log($"Recording stopped: {count} frames, {RecordedDuration:F2}s. Anchor at {AnchorPosition}.");
+        Debug.Log($"Recording stopped: {count} frames, {RecordedDuration:F2}s.");
+    }
+
+    // Ends the take: copies the frames, then starts the reverse scrub.
+    public void FinishTake()
+    {
+        if (!IsRecording)
+        {
+            return;
+        }
+
+        IsRecording = false;
+
+        if (count == 0)
+        {
+            ClearRecording();
+            return;
+        }
+
+        // Copy chronological frames out of the ring buffer before clearing it.
+        Frame[] frames = new Frame[count];
+        for (int i = 0; i < count; i++)
+        {
+            frames[i] = GetFrame(i);
+        }
+
+        int frameCount = count;
+        float duration = RecordedDuration;
+        ClearRecording();
+
+        Debug.Log($"Take ended: {frameCount} frames ({duration:F2}s). Rewinding...");
+
+        StartRewind(frames);
     }
 
     private void RecordFrame()
@@ -107,7 +189,7 @@ public class TemporalRecorder : MonoBehaviour
         // Buffer already full (shouldn't normally happen): finish the take.
         if (count >= buffer.Length)
         {
-            StopRecording();
+            FinishTake();
             return;
         }
 
@@ -116,11 +198,128 @@ public class TemporalRecorder : MonoBehaviour
         head = (head + 1) % buffer.Length;
         count++;
 
-        // Reached the 8s window: auto-stop, matching the GDD's max duration.
+        // Reached the 8s window: auto-finish, matching the GDD's max duration.
         if (count >= buffer.Length)
         {
-            StopRecording();
+            FinishTake();
         }
+    }
+
+    private void StartRewind(Frame[] frames)
+    {
+        rewindFrames = frames;
+        rewindCursor = frames.Length - 1;
+        isRewinding = true;
+
+        // Lock player input and make the body kinematic for the scripted path.
+        if (player != null)
+        {
+            player.BeginRewind();
+        }
+
+        // A one-frame take has nothing to scrub.
+        if (frames.Length <= 1)
+        {
+            FinishRewind();
+        }
+    }
+
+    private void StepRewind()
+    {
+        // Move backward through the frames. scrubSpeed=4 -> 4 frames per step.
+        rewindCursor -= Mathf.Max(0.01f, scrubSpeed);
+
+        if (rewindCursor <= 0f)
+        {
+            FinishRewind();
+            return;
+        }
+
+        int index = Mathf.Clamp(
+            Mathf.FloorToInt(rewindCursor),
+            0,
+            rewindFrames.Length - 1);
+
+        Frame frame = rewindFrames[index];
+
+        if (player != null)
+        {
+            player.RewindTo(frame.position, frame.rotation);
+        }
+
+        // Keep the camera glued to the reversing player.
+        if (followCamera != null)
+        {
+            followCamera.SnapToTarget();
+        }
+    }
+
+    private void FinishRewind()
+    {
+        isRewinding = false;
+
+        Frame anchor = rewindFrames[0];
+
+        if (player != null)
+        {
+            player.EndRewind(anchor.position, anchor.rotation);
+        }
+
+        if (followCamera != null)
+        {
+            followCamera.SnapToTarget();
+        }
+
+        // The past self now replays the take in a loop from the anchor.
+        SpawnGhost(rewindFrames);
+
+        Debug.Log("Rewind complete. Echo is looping.");
+
+        rewindFrames = null;
+    }
+
+    private void SpawnGhost(Frame[] frames)
+    {
+        // Drop destroyed entries.
+        activeEchoes.RemoveAll(e => e == null);
+
+        // Enforce the echo budget: replace the oldest.
+        while (activeEchoes.Count >= Mathf.Max(1, maxActiveEchoes))
+        {
+            GhostEcho oldest = activeEchoes[0];
+            activeEchoes.RemoveAt(0);
+
+            if (oldest != null)
+            {
+                Destroy(oldest.gameObject);
+            }
+        }
+
+        // Build a primitive capsule so the ghost matches the graybox player.
+        GameObject ghost = GameObject.CreatePrimitive(PrimitiveType.Capsule);
+        ghost.name = "Ghost Echo";
+        ghost.transform.SetPositionAndRotation(frames[0].position, frames[0].rotation);
+        ghost.transform.localScale = transform.localScale;
+
+        GhostEcho echo = ghost.AddComponent<GhostEcho>();
+        echo.Initialize(frames, echoLoopDelay);
+        activeEchoes.Add(echo);
+    }
+
+    private void ToggleNewestEcho()
+    {
+        activeEchoes.RemoveAll(e => e == null);
+
+        if (activeEchoes.Count == 0)
+        {
+            Debug.Log("No echo to freeze.");
+            return;
+        }
+
+        GhostEcho newest = activeEchoes[activeEchoes.Count - 1];
+        newest.ToggleFreeze();
+
+        Debug.Log(newest.IsFrozen ? "Newest echo frozen." : "Newest echo resumed.");
     }
 
     // Returns frames oldest -> newest so playback can walk them in order.
@@ -136,7 +335,7 @@ public class TemporalRecorder : MonoBehaviour
         return buffer[(oldest + index) % buffer.Length];
     }
 
-    // Lets the reset / next-take logic wipe the take cleanly.
+    // Lets reset / next-take logic wipe the take cleanly.
     public void ClearRecording()
     {
         count = 0;
