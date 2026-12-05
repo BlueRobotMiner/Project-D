@@ -19,11 +19,28 @@ public class PlayerController : MonoBehaviour
     [Tooltip("If true, WASD is relative to the camera. If false, relative to world axes.")]
     [SerializeField] private bool cameraRelative = true;
 
+    [Header("Mouse Look")]
+    [Tooltip("How fast the mouse turns the player. Higher = faster turning.")]
+    [SerializeField] private float mouseSensitivity = 2f;
+
+    [Tooltip("Locks the cursor while playing so mouse movement turns the player.")]
+    [SerializeField] private bool lockCursor = true;
+
+    [Header("Interaction")]
+    [Tooltip("How far ahead the player can reach to interact (meters).")]
+    [SerializeField] private float interactDistance = 3f;
+
+    [Tooltip("Which layers can be interacted with. Default = everything.")]
+    [SerializeField] private LayerMask interactMask = ~0;
+
     private Rigidbody rb;
     private CapsuleCollider capsule;
 
     // True when a downward ray from the capsule center hits something solid.
     private bool isGrounded;
+
+    // Current left/right facing angle, driven by the mouse.
+    private float yaw;
 
     private void Awake()
     {
@@ -33,10 +50,25 @@ public class PlayerController : MonoBehaviour
 
         // Keep the capsule upright: the player should never tip over from physics.
         rb.freezeRotation = true;
+
+        // Start facing whatever direction the player was placed in the scene.
+        yaw = transform.eulerAngles.y;
+    }
+
+    private void Start()
+    {
+        // Lock the mouse to the game window so mouse movement becomes look input.
+        if (lockCursor)
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+        }
     }
 
     private void Update()
     {
+        // Mouse look runs every frame so turning feels responsive.
+        HandleLook();
+
         // Ground check and jump read input per frame (Update),
         // but we apply the actual force in FixedUpdate for stable physics.
         isGrounded = CheckGrounded();
@@ -46,10 +78,32 @@ public class PlayerController : MonoBehaviour
             // VelocityChange ignores mass, so jump height stays consistent.
             rb.AddForce(Vector3.up * jumpSpeed, ForceMode.VelocityChange);
         }
+
+        // E is the interact key from the GDD (left click can be added later).
+        if (Input.GetKeyDown(KeyCode.E))
+        {
+            TryInteract();
+        }
+
+        // Temporary escape hatch so you can free the cursor while testing.
+        // The real Pause Menu card will take this over.
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            Cursor.lockState = CursorLockMode.None;
+        }
+
+        // Temporary: click the Game view to re-lock the cursor after Esc.
+        if (Cursor.lockState != CursorLockMode.Locked && Input.GetMouseButtonDown(0))
+        {
+            Cursor.lockState = CursorLockMode.Locked;
+        }
     }
 
     private void FixedUpdate()
     {
+        // Apply mouse yaw during the physics step so the Rigidbody turns cleanly.
+        rb.MoveRotation(Quaternion.Euler(0f, yaw, 0f));
+
         // Read raw input so movement stops immediately when keys are released.
         float h = Input.GetAxisRaw("Horizontal"); // A/D or Left/Right
         float v = Input.GetAxisRaw("Vertical");   // W/S or Up/Down
@@ -86,6 +140,69 @@ public class PlayerController : MonoBehaviour
             moveDir.x * moveSpeed,
             rb.velocity.y,
             moveDir.z * moveSpeed);
+    }
+
+    private void HandleLook()
+    {
+        // Don't turn while the cursor is free (e.g. after pressing Esc).
+        if (Cursor.lockState != CursorLockMode.Locked)
+        {
+            return;
+        }
+
+        // "Mouse X" is the horizontal mouse delta, already frame-independent.
+        float mouseX = Input.GetAxis("Mouse X") * mouseSensitivity;
+        yaw += mouseX;
+        // The actual rotation is applied in FixedUpdate with rb.MoveRotation,
+        // which is the physics-safe way to turn a Rigidbody.
+    }
+
+    private void TryInteract()
+    {
+        Camera cam = Camera.main;
+        if (cam == null)
+        {
+            return; // No camera means no aim direction.
+        }
+
+        // Aim from the camera through the screen center (third-person style).
+        Ray ray = new Ray(cam.transform.position, cam.transform.forward);
+
+        // The camera sits ~8m behind the player, so reach = camera-to-player
+        // distance + the intended arm's length. Otherwise nothing is in range.
+        float maxDistance = Vector3.Distance(cam.transform.position, transform.position) + interactDistance;
+
+        // RaycastAll lets us skip the player's own capsule and still hit
+        // whatever is behind it. Only runs when E is pressed, so allocation is fine.
+        RaycastHit[] hits = Physics.RaycastAll(
+            ray,
+            maxDistance,
+            interactMask,
+            QueryTriggerInteraction.Collide);
+
+        // Nearest object first.
+        System.Array.Sort(hits, (a, b) => a.distance.CompareTo(b.distance));
+
+        foreach (RaycastHit hit in hits)
+        {
+            // Skip any collider that belongs to the player.
+            if (hit.collider.transform.IsChildOf(transform))
+            {
+                continue;
+            }
+
+            // Look for an IInteractable on the object or its parents.
+            IInteractable interactable = hit.collider.GetComponentInParent<IInteractable>();
+            if (interactable != null)
+            {
+                interactable.Interact(gameObject);
+                return;
+            }
+
+            // First solid, non-interactable thing blocks the ray.
+            Debug.Log($"Hit '{hit.collider.name}', but it is not interactable.");
+            return;
+        }
     }
 
     private bool CheckGrounded()

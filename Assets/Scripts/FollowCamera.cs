@@ -1,8 +1,8 @@
 using UnityEngine;
 
-// Simple elevated third-person follow camera for the Temporal Echo graybox.
-// It keeps a fixed world-space offset from the player and smoothly catches up,
-// matching the GDD's "fixed angle" camera (no orbit / mouse look yet).
+// Elevated third-person follow camera for the Temporal Echo graybox.
+// It orbits behind the player's current facing (driven by mouse look) at a
+// fixed distance/height and smoothly catches up, like a natural TPS camera.
 public class FollowCamera : MonoBehaviour
 {
     [Header("Target")]
@@ -10,8 +10,11 @@ public class FollowCamera : MonoBehaviour
     [SerializeField] private Transform target;
 
     [Header("Framing")]
-    [Tooltip("World-space offset from the player. (0, 6, -8) = 6m up, 8m behind.")]
-    [SerializeField] private Vector3 offset = new Vector3(0f, 6f, -8f);
+    [Tooltip("How far behind the player the camera sits (meters).")]
+    [SerializeField] private float distance = 8f;
+
+    [Tooltip("How high above the player the camera sits (meters).")]
+    [SerializeField] private float height = 6f;
 
     [Tooltip("Height above the player's feet that the camera looks at.")]
     [SerializeField] private float lookHeight = 1f;
@@ -39,7 +42,7 @@ public class FollowCamera : MonoBehaviour
         // doesn't visibly slide in from its old scene position.
         if (target != null)
         {
-            transform.position = target.position + offset;
+            transform.position = GetDesiredPosition();
             transform.LookAt(target.position + Vector3.up * lookHeight);
         }
     }
@@ -51,8 +54,9 @@ public class FollowCamera : MonoBehaviour
             return; // Nothing to follow (player missing or destroyed).
         }
 
-        // Desired camera position = player position plus the fixed offset.
-        Vector3 desiredPosition = target.position + offset;
+        // Desired spot rotates with the player, so the camera always
+        // orbits around to stay behind their current facing direction.
+        Vector3 desiredPosition = GetDesiredPosition();
 
         // SmoothDamp eases the camera toward the target without overshooting.
         transform.position = Vector3.SmoothDamp(
@@ -63,5 +67,13 @@ public class FollowCamera : MonoBehaviour
 
         // Always look at the player's upper body so they stay centered.
         transform.LookAt(target.position + Vector3.up * lookHeight);
+    }
+
+    // Player-relative position: behind and above, using the player's rotation.
+    private Vector3 GetDesiredPosition()
+    {
+        // Local offset is (0, height, -distance): up and behind.
+        Vector3 localOffset = new Vector3(0f, height, -distance);
+        return target.position + target.rotation * localOffset;
     }
 }
