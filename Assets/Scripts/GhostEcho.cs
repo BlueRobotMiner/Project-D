@@ -10,6 +10,7 @@ public class GhostEcho : MonoBehaviour
     [Header("Visuals")]
     [SerializeField] private Color activeColor = new Color(1f, 0.65f, 0.1f, 1f); // amber
     [SerializeField] private Color frozenColor = new Color(0.5f, 0.5f, 0.5f, 1f); // gray
+    [SerializeField] private Color autoPausedColor = new Color(0.55f, 0.4f, 0.15f, 1f); // dim amber
 
     // Far below the map: outside the camera frustum and away from all triggers.
     private static readonly Vector3 ParkPosition = new Vector3(0f, -10000f, 0f);
@@ -21,12 +22,19 @@ public class GhostEcho : MonoBehaviour
     private int index;
     private bool frozen;
 
+    // A take with no real movement just holds its spot (no loop, no blink).
+    // This is separate from the F freeze: F does not touch auto-paused echoes.
+    private bool autoPaused;
+
     // Loop gap: park -> wait -> reappear at the anchor.
     private float loopDelay;
     private float waitTimer;
     private bool waiting;
 
     public bool IsFrozen => frozen;
+
+    // Auto-paused echoes hold still from birth and ignore the F key.
+    public bool IsAutoPaused => autoPaused;
 
     private void Awake()
     {
@@ -51,27 +59,46 @@ public class GhostEcho : MonoBehaviour
     }
 
     // Called immediately after the ghost is created.
-    public void Initialize(TemporalRecorder.Frame[] recordedFrames, float delaySeconds)
+    // autoPause: the take started and ended on the same spot, so the echo
+    // spawns already held in place instead of looping.
+    public void Initialize(TemporalRecorder.Frame[] recordedFrames, float delaySeconds, bool autoPause)
     {
         frames = recordedFrames;
         loopDelay = Mathf.Max(0f, delaySeconds);
+        autoPaused = autoPause || frames == null || frames.Length <= 1;
+
+        // Apply the auto-paused tint now that the state is known.
+        TintGhost();
 
         index = 0;
         waiting = false;
         waitTimer = 0f;
+
+        // Plant an auto-paused echo on the anchor right away.
+        if (autoPaused && frames != null && frames.Length > 0)
+        {
+            TeleportBody(frames[0].position, frames[0].rotation);
+        }
     }
 
     // F toggles this. Frozen echoes stay put and can hold a plate down.
+    // Auto-paused echoes ignore F because they are already holding still.
     public void ToggleFreeze()
     {
+        if (autoPaused)
+        {
+            return;
+        }
+
         frozen = !frozen;
         TintGhost();
     }
 
     private void FixedUpdate()
     {
-        // Frozen: hold position. Also guard against missing data.
-        if (frozen || frames == null || frames.Length == 0)
+        // Frozen or auto-paused: hold position.
+        // Also guard against missing data.
+        if (frozen || autoPaused || frames == null || frames.Length == 0)
         {
             return;
         }
@@ -141,7 +168,19 @@ public class GhostEcho : MonoBehaviour
             return;
         }
 
-        Color color = frozen ? frozenColor : activeColor;
+        Color color;
+        if (autoPaused)
+        {
+            color = autoPausedColor;
+        }
+        else if (frozen)
+        {
+            color = frozenColor;
+        }
+        else
+        {
+            color = activeColor;
+        }
 
         MaterialPropertyBlock block = new MaterialPropertyBlock();
         block.SetColor("_BaseColor", color);

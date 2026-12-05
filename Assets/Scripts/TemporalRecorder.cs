@@ -25,6 +25,9 @@ public class TemporalRecorder : MonoBehaviour
     [Tooltip("Seconds an echo stays hidden between loops (hides the snap back to the anchor).")]
     [SerializeField] private float echoLoopDelay = 1f;
 
+    [Tooltip("If a take's START and END anchors are within this distance (meters), the player counts as not having moved. The echo spawns auto-paused instead of looping.")]
+    [SerializeField] private float stationaryTolerance = 0.05f;
+
     [Tooltip("Freezes/unfreezes the newest echo in place so it can hold a plate.")]
     [SerializeField] private KeyCode toggleEchoKey = KeyCode.F;
 
@@ -179,9 +182,35 @@ public class TemporalRecorder : MonoBehaviour
         float duration = RecordedDuration;
         ClearRecording();
 
+        // A take where the player basically stood still should not rewind or
+        // loop: the echo just stays where it is, like a frozen past self.
+        if (IsStationaryTake(frames))
+        {
+            Debug.Log($"Take ended: {frameCount} frames ({duration:F2}s). Standing still, echo will hold its spot.");
+            SpawnGhost(frames, true);
+            return;
+        }
+
         Debug.Log($"Take ended: {frameCount} frames ({duration:F2}s). Rewinding...");
 
         StartRewind(frames);
+    }
+
+    // Compares the take's START anchor with its END anchor.
+    // If the player ended up back where they began, the echo spawns
+    // auto-paused instead of looping. Tolerance (not rounding) means a
+    // tiny drift still counts as "nothing moved".
+    private bool IsStationaryTake(Frame[] frames)
+    {
+        if (frames == null || frames.Length <= 1)
+        {
+            return true;
+        }
+
+        Vector3 start = frames[0].position;
+        Vector3 end = frames[frames.Length - 1].position;
+
+        return Vector3.Distance(start, end) <= stationaryTolerance;
     }
 
     private void RecordFrame()
@@ -271,14 +300,14 @@ public class TemporalRecorder : MonoBehaviour
         }
 
         // The past self now replays the take in a loop from the anchor.
-        SpawnGhost(rewindFrames);
+        SpawnGhost(rewindFrames, false);
 
         Debug.Log("Rewind complete. Echo is looping.");
 
         rewindFrames = null;
     }
 
-    private void SpawnGhost(Frame[] frames)
+    private void SpawnGhost(Frame[] frames, bool autoPause)
     {
         // Drop destroyed entries.
         activeEchoes.RemoveAll(e => e == null);
@@ -302,7 +331,7 @@ public class TemporalRecorder : MonoBehaviour
         ghost.transform.localScale = transform.localScale;
 
         GhostEcho echo = ghost.AddComponent<GhostEcho>();
-        echo.Initialize(frames, echoLoopDelay);
+        echo.Initialize(frames, echoLoopDelay, autoPause);
         activeEchoes.Add(echo);
     }
 
@@ -316,7 +345,23 @@ public class TemporalRecorder : MonoBehaviour
             return;
         }
 
-        GhostEcho newest = activeEchoes[activeEchoes.Count - 1];
+        // Auto-paused echoes are already holding still; F must not touch them.
+        GhostEcho newest = null;
+        for (int i = activeEchoes.Count - 1; i >= 0; i--)
+        {
+            if (!activeEchoes[i].IsAutoPaused)
+            {
+                newest = activeEchoes[i];
+                break;
+            }
+        }
+
+        if (newest == null)
+        {
+            Debug.Log("No looping echo to freeze (all echoes are auto-paused).");
+            return;
+        }
+
         newest.ToggleFreeze();
 
         Debug.Log(newest.IsFrozen ? "Newest echo frozen." : "Newest echo resumed.");
