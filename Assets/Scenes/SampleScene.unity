@@ -255,10 +255,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   target: {fileID: 513147012}
-  distance: 8
-  height: 6
-  lookHeight: 1
-  smoothTime: 0.12
+  distance: 4
+  pivotHeight: 1.6
+  shoulderOffset: 0.8
+  shoulderSwapSpeed: 8
+  pitchSensitivity: 2
+  startPitch: 10
+  minPitch: -75
+  maxPitch: 75
+  shoulderSwapKey: 118
 --- !u!1 &410087039
 GameObject:
   m_ObjectHideFlags: 0
@@ -753,6 +758,8 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: d7b9e1566fc8aac4ea3812cac7a6a86f, type: 3}
   m_Name: 
   m_EditorClassIdentifier: 
+  spawnOffset: {x: 0, y: 1, z: 0}
+  activatedColor: {r: 0.2, g: 0.9, b: 1, a: 1}
 --- !u!1 &832575517
 GameObject:
   m_ObjectHideFlags: 0
