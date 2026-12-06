@@ -39,6 +39,10 @@ public class PressurePlate : MonoBehaviour
             Debug.LogWarning("PressurePlate had no BoxCollider; added one automatically.");
         }
 
+        // Trigger, not solid: a solid 0.1m lip makes the capsule pop up when
+        // walking on. Detection is done with OverlapBox, so no collision needed.
+        box.isTrigger = true;
+
         plateRenderer = GetComponent<Renderer>();
         Tint(idleColor);
     }

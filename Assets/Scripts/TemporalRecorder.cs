@@ -51,6 +51,7 @@ public class TemporalRecorder : MonoBehaviour
 
     private PlayerController player;
     private FollowCamera followCamera;
+    private ChamberTimer chamberTimer;
 
     // Rewind state.
     private bool isRewinding;
@@ -77,6 +78,7 @@ public class TemporalRecorder : MonoBehaviour
     {
         player = GetComponent<PlayerController>();
         followCamera = FindObjectOfType<FollowCamera>();
+        chamberTimer = FindObjectOfType<ChamberTimer>();
 
         // Enough slots to hold maxDuration seconds at the current physics rate.
         int capacity = Mathf.Max(2, Mathf.CeilToInt(maxDuration / Time.fixedDeltaTime));
@@ -187,13 +189,13 @@ public class TemporalRecorder : MonoBehaviour
         if (IsStationaryTake(frames))
         {
             Debug.Log($"Take ended: {frameCount} frames ({duration:F2}s). Standing still, echo will hold its spot.");
-            SpawnGhost(frames, true);
+            SpawnGhost(frames, true, duration);
             return;
         }
 
         Debug.Log($"Take ended: {frameCount} frames ({duration:F2}s). Rewinding...");
 
-        StartRewind(frames);
+        StartRewind(frames, duration);
     }
 
     // Compares the take's START anchor with its END anchor.
@@ -234,7 +236,7 @@ public class TemporalRecorder : MonoBehaviour
         }
     }
 
-    private void StartRewind(Frame[] frames)
+    private void StartRewind(Frame[] frames, float takeDuration)
     {
         rewindFrames = frames;
         rewindCursor = frames.Length - 1;
@@ -244,6 +246,14 @@ public class TemporalRecorder : MonoBehaviour
         if (player != null)
         {
             player.BeginRewind();
+        }
+
+        // Let the clock count up by the take's length over the rewind window.
+        if (chamberTimer != null)
+        {
+            float steps = (frames.Length - 1) / Mathf.Max(0.01f, scrubSpeed);
+            float rewindDuration = steps * Time.fixedDeltaTime;
+            chamberTimer.BeginEchoRewind(takeDuration, rewindDuration);
         }
 
         // A one-frame take has nothing to scrub.
@@ -299,15 +309,21 @@ public class TemporalRecorder : MonoBehaviour
             followCamera.SnapToTarget();
         }
 
+        // Make sure the full refund landed even if the scrub ended early.
+        if (chamberTimer != null)
+        {
+            chamberTimer.EndEchoRewind();
+        }
+
         // The past self now replays the take in a loop from the anchor.
-        SpawnGhost(rewindFrames, false);
+        SpawnGhost(rewindFrames, false, 0f);
 
         Debug.Log("Rewind complete. Echo is looping.");
 
         rewindFrames = null;
     }
 
-    private void SpawnGhost(Frame[] frames, bool autoPause)
+    private void SpawnGhost(Frame[] frames, bool autoPause, float takeDuration)
     {
         // Drop destroyed entries.
         activeEchoes.RemoveAll(e => e == null);
@@ -333,6 +349,12 @@ public class TemporalRecorder : MonoBehaviour
         GhostEcho echo = ghost.AddComponent<GhostEcho>();
         echo.Initialize(frames, echoLoopDelay, autoPause);
         activeEchoes.Add(echo);
+
+        // Auto-paused takes have no rewind to show, so refund instantly.
+        if (autoPause && chamberTimer != null)
+        {
+            chamberTimer.RefundEcho(takeDuration);
+        }
     }
 
     private void ToggleNewestEcho()
