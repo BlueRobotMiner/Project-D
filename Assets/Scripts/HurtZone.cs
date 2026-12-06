@@ -1,0 +1,198 @@
+using UnityEngine;
+
+// A hazard volume that grows from its start position toward a configurable
+// end point, consuming the level.
+// - Horizontal end point = a wall closing in.
+// - End point straight up = lava rising from the floor.
+// The cube's other two axes keep their size as the cross-section.
+public class HurtZone : MonoBehaviour
+{
+    public enum GrowthSource
+    {
+        ChamberTimer, // grows as stability drains, retracts when time is refunded
+        Duration      // grows over Grow Duration after Start Delay
+    }
+
+    [Header("Span")]
+    [Tooltip("Where the zone finishes growing. Place an empty at the far edge of the level (or above it, for lava).")]
+    [SerializeField] private Transform endPoint;
+
+    [Header("Growth")]
+    [Tooltip("ChamberTimer ties the hazard to the countdown. Duration uses Grow Duration.")]
+    [SerializeField] private GrowthSource growthSource = GrowthSource.ChamberTimer;
+
+    [Tooltip("Seconds to travel from start to end when using Duration.")]
+    [SerializeField] private float growDuration = 60f;
+
+    [Tooltip("Seconds to wait before growing when using Duration.")]
+    [SerializeField] private float startDelay = 0f;
+
+    [Header("Danger")]
+    [Tooltip("Leave empty to auto-find ChamberGameOver.")]
+    [SerializeField] private ChamberGameOver gameOver;
+
+    // 0 = collapsed at the start, 1 = reached the end point.
+    public float Progress { get; private set; }
+
+    private ChamberTimer chamberTimer;
+    private BoxCollider box;
+    private Vector3 baseScale;
+    private Vector3 startPoint;
+    private int axis;          // 0 = x, 1 = y, 2 = z
+    private float travelSign;
+    private float travelDistance;
+    private float baseThickness;
+    private float elapsed;
+    private bool triggered;
+
+    // Reused buffer so the overlap check allocates no garbage.
+    private readonly Collider[] hits = new Collider[16];
+
+    private void Awake()
+    {
+        box = GetComponent<BoxCollider>();
+        if (box == null)
+        {
+            box = gameObject.AddComponent<BoxCollider>();
+            Debug.LogWarning("HurtZone had no BoxCollider; added one automatically.");
+        }
+
+        // Trigger so it never physically pushes the player.
+        box.isTrigger = true;
+
+        chamberTimer = FindObjectOfType<ChamberTimer>();
+        if (gameOver == null)
+        {
+            gameOver = FindObjectOfType<ChamberGameOver>();
+        }
+
+        // Remember the starting slab so the near face stays put.
+        baseScale = transform.localScale;
+        startPoint = transform.position;
+
+        if (endPoint == null)
+        {
+            Debug.LogWarning("HurtZone has no End Point. Assign an empty at the far edge.");
+            enabled = false;
+            return;
+        }
+
+        Vector3 delta = endPoint.position - startPoint;
+
+        // Graybox boxes are axis-aligned, so grow along the dominant axis.
+        if (Mathf.Abs(delta.x) >= Mathf.Abs(delta.y) && Mathf.Abs(delta.x) >= Mathf.Abs(delta.z))
+        {
+            axis = 0;
+        }
+        else if (Mathf.Abs(delta.y) >= Mathf.Abs(delta.z))
+        {
+            axis = 1;
+        }
+        else
+        {
+            axis = 2;
+        }
+
+        travelSign = Mathf.Sign(delta[axis]);
+        baseThickness = Mathf.Max(0.01f, baseScale[axis]);
+
+        // Anchor the NEAR face of the original slab, not its center, so
+        // progress 0 looks exactly like the cube as you placed it.
+        startPoint[axis] = transform.position[axis] - travelSign * (baseThickness * 0.5f);
+
+        // Recompute the span from that near face to the endpoint.
+        travelDistance = Mathf.Abs(endPoint.position[axis] - startPoint[axis]);
+
+        // Don't let a short span invert the growth.
+        if (travelDistance < baseThickness)
+        {
+            travelDistance = baseThickness;
+        }
+
+        ApplyProgress(0f);
+    }
+
+    private void Update()
+    {
+        if (endPoint == null || triggered)
+        {
+            return;
+        }
+
+        if (growthSource == GrowthSource.ChamberTimer && chamberTimer != null)
+        {
+            // Full time = collapsed, empty = fully consumed.
+            // Refunding time pulls the hazard back.
+            ApplyProgress(1f - chamberTimer.Normalized);
+            return;
+        }
+
+        elapsed += Time.deltaTime;
+        float progress = (elapsed - startDelay) / Mathf.Max(0.01f, growDuration);
+        ApplyProgress(progress);
+    }
+
+    private void ApplyProgress(float p)
+    {
+        Progress = Mathf.Clamp01(p);
+
+        // Length grows from the original slab thickness up to the full span.
+        float length = Mathf.Lerp(baseThickness, travelDistance, Progress);
+        length = Mathf.Max(baseThickness, length);
+
+        // Keep the cross-section, stretch only the travel axis.
+        Vector3 scale = baseScale;
+        scale[axis] = length;
+        transform.localScale = scale;
+
+        // Move the center so the near face stays at the start point.
+        Vector3 position = startPoint;
+        position[axis] = startPoint[axis] + travelSign * (length * 0.5f);
+        transform.position = position;
+    }
+
+    private void FixedUpdate()
+    {
+        if (triggered || box == null)
+        {
+            return;
+        }
+
+        // Manual overlap: reliable when the trigger grows into the player.
+        Bounds b = box.bounds;
+        int count = Physics.OverlapBoxNonAlloc(
+            b.center,
+            b.extents,
+            hits,
+            transform.rotation,
+            ~0,
+            QueryTriggerInteraction.Collide);
+
+        for (int i = 0; i < count; i++)
+        {
+            Collider hit = hits[i];
+            if (hit == null)
+            {
+                continue;
+            }
+
+            PlayerController player = hit.GetComponentInParent<PlayerController>();
+            if (player != null && player.IsInControl)
+            {
+                TriggerGameOver();
+                return;
+            }
+        }
+    }
+
+    private void TriggerGameOver()
+    {
+        triggered = true;
+        Debug.Log("Hurt zone caught the player.");
+
+        if (gameOver != null)
+        {
+            gameOver.TriggerGameOver();
+        }
+    }
+}

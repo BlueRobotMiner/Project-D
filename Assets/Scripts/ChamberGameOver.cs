@@ -79,6 +79,12 @@ public class ChamberGameOver : MonoBehaviour
         Debug.Log("Chamber unstable. Press R to retry.");
     }
 
+    // Called by HurtZone when the player touches the hazard.
+    public void TriggerGameOver()
+    {
+        HandleExpired();
+    }
+
     private void Update()
     {
         if (!gameOver)
