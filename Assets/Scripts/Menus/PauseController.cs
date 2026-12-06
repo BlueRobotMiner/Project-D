@@ -1,14 +1,18 @@
 using TMPro;
-using Unity.Netcode;
 using UnityEngine;
-using UnityEngine.InputSystem;
+using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
-public class PauseController : NetworkBehaviour
+// Single-player pause menu.
+// Esc toggles pause; Esc closes Settings before it ever unpauses.
+// Pause freezes the game with Time.timeScale = 0 (the only script that writes it),
+// so nothing needs to know about pausing individually.
+// Attach to a scene object (e.g. the Canvas) and wire the fields in the inspector.
+public class PauseController : MonoBehaviour
 {
     [Header("UI")]
     [SerializeField] private GameObject pausePanel;
-    [SerializeField] private TMP_Text  pausedByText;
+    [SerializeField] private TMP_Text  pausedByText;   // kept for old scene wiring; shows "Paused"
     [SerializeField] private GameObject settingsPanel;
 
     [Header("Buttons")]
@@ -17,110 +21,101 @@ public class PauseController : NetworkBehaviour
     [SerializeField] private Button mainMenuButton;
     [SerializeField] private Button quitButton;
 
-    public NetworkVariable<ulong> PauserId = new(ulong.MaxValue);
-    public NetworkVariable<bool>  SettingsOpen = new(false);
-    public NetworkVariable<ulong> SettingsUserId = new(ulong.MaxValue);
+    [Header("Scenes")]
+    [Tooltip("Must match the scene name in Build Settings exactly.")]
+    [SerializeField] private string mainMenuScene = "Main Menu";
 
+    // Other scripts can ask "is the game paused?" without finding this component.
     public static bool SessionPaused { get; private set; }
 
-    private SplitCharacterManager mgr;
+    private bool paused;
 
     void Awake()
     {
-        if (resumeButton   != null) resumeButton.onClick.AddListener(() => RequestUnpauseServerRpc());
-        if (settingsButton != null) settingsButton.onClick.AddListener(() =>
-        {
-            if (settingsPanel != null) settingsPanel.SetActive(true);
-            RequestSettingsServerRpc(true);          // publish the lock to the server
-        });
+        // Wire UI buttons once. They all call simple local methods now.
+        if (resumeButton   != null) resumeButton.onClick.AddListener(Resume);
+        if (settingsButton != null) settingsButton.onClick.AddListener(OpenSettings);
         if (mainMenuButton != null) mainMenuButton.onClick.AddListener(LeaveToMenu);
-        if (quitButton     != null) quitButton.onClick.AddListener(() => Application.Quit());
+        if (quitButton     != null) quitButton.onClick.AddListener(QuitGame);
+
+        // Start clean: unpaused, running at normal speed.
+        SetPaused(false);
     }
 
-       public override void OnNetworkSpawn()
+    void Update()
     {
-        // The Hud is NOT a child of the character — GetComponentInParent
-        // can't see the manager from here. Look up the scene's manager instead.
-        mgr = GetComponentInParent<SplitCharacterManager>();
-        if (mgr == null) mgr = FindObjectOfType<SplitCharacterManager>();
-    }
-
-    private void Update()
-    {
-        SessionPaused = PauserId.Value != ulong.MaxValue;
-        bool paused = SessionPaused;
-
-        if (pausePanel != null) pausePanel.SetActive(paused);
-        Time.timeScale = paused ? 0f : 1f;
-
-        if (paused && pausedByText != null)
+        // Old Input Manager (this project's active handler).
+        if (Input.GetKeyDown(KeyCode.Escape))
         {
-            string msg = $"Waiting for {NameOf(PauserId.Value)} to Unpause";
-            if (SettingsOpen.Value)
-                msg += $"\n{nameof(NameOf).Replace(nameof(NameOf), "")}" +
-                       $"Player {SettingsUserId.Value} is in Settings — can't unpause";
-            pausedByText.text = msg;
-        }
-        if (paused && pausedByText != null && SettingsOpen.Value && mgr != null)
-            pausedByText.text = $"Waiting for {NameOf(PauserId.Value)} to Unpause\n" +
-                                $"{NameOf(SettingsUserId.Value)} is in Settings";
-
-        if (resumeButton != null)
-            resumeButton.interactable = paused && !SettingsOpen.Value &&
-                                        PauserId.Value == NetworkManager.LocalClientId;
-
-        if (Keyboard.current != null && Keyboard.current.escapeKey.wasPressedThisFrame)
-        {
-            // ESC backs out of Settings FIRST — it never touches the pause state
+            // Esc backs out of Settings FIRST — it never touches the pause state.
             if (settingsPanel != null && settingsPanel.activeSelf)
             {
-                settingsPanel.SetActive(false);
-                RequestSettingsServerRpc(false);     // release the lock
+                CloseSettings();
                 return;
             }
 
-            if (!paused)                                            RequestPauseServerRpc();
-            else if (PauserId.Value == NetworkManager.LocalClientId) RequestUnpauseServerRpc();
+            SetPaused(!paused);
         }
     }
 
-    private string NameOf(ulong id)
+    // ---- pause state ----
+    public void SetPaused(bool value)
     {
-        if (mgr == null) return "Player";
-        if (mgr.TopHalfClient.Value    == id) return "Player 1";
-        if (mgr.BottomHalfClient.Value == id) return "Player 2";
-        return $"Player {id}";
+        paused = value;
+        SessionPaused = value;
+
+        if (pausePanel != null) pausePanel.SetActive(value);
+        if (resumeButton != null) resumeButton.interactable = value;
+
+        if (pausedByText != null)
+            pausedByText.text = value ? "Paused" : string.Empty;
+
+        // Freeze / resume the whole game. Only this script writes timeScale.
+        Time.timeScale = value ? 0f : 1f;
     }
 
-    private void LeaveToMenu()
+    public void Resume() => SetPaused(false);
+
+    // ---- settings panel ----
+    public void OpenSettings()
     {
-        if (NetworkManager.Singleton != null) NetworkManager.Singleton.Shutdown();
+        if (settingsPanel != null) settingsPanel.SetActive(true);
+    }
+
+    public void CloseSettings()
+    {
+        if (settingsPanel != null) settingsPanel.SetActive(false);
+    }
+
+    // ---- buttons ----
+    public void LeaveToMenu()
+    {
+        // Back to real time or the menu would be frozen too.
         Time.timeScale = 1f;
-        UnityEngine.SceneManagement.SceneManager.LoadScene("Main Menu");
+        SessionPaused = false;
+        SceneManager.LoadScene(mainMenuScene);
     }
 
-    // ---- server-owned state ----
-    [ServerRpc(RequireOwnership = false)]
-    private void RequestPauseServerRpc(ServerRpcParams p = default)
+    public void QuitGame()
     {
-        if (PauserId.Value != ulong.MaxValue) return;
-        PauserId.Value = p.Receive.SenderClientId;
+        Time.timeScale = 1f;
+
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;   // stops Play mode in the editor
+#else
+        Application.Quit();
+#endif
     }
 
-    [ServerRpc(RequireOwnership = false)]
-    private void RequestUnpauseServerRpc(ServerRpcParams p = default)
+    // Safety net: if this object is destroyed while paused (scene change),
+    // always restore real time.
+    void OnDisable()
     {
-        if (SettingsOpen.Value) return;                      // settings lock refuses unpause
-        if (PauserId.Value != p.Receive.SenderClientId) return;
-        PauserId.Value = ulong.MaxValue;
-    }
-
-    [ServerRpc(RequireOwnership = false)]
-    private void RequestSettingsServerRpc(bool open, ServerRpcParams p = default)
-    {
-        if (SettingsOpen.Value && open && SettingsUserId.Value != p.Receive.SenderClientId)
-            return;                                          // one settings user at a time
-        SettingsOpen.Value   = open;
-        SettingsUserId.Value = open ? p.Receive.SenderClientId : ulong.MaxValue;
+        if (paused)
+        {
+            paused = false;
+            SessionPaused = false;
+            Time.timeScale = 1f;
+        }
     }
 }

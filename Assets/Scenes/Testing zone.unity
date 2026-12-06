@@ -1231,7 +1231,7 @@ MonoBehaviour:
   growthSource: 0
   growDuration: 60
   startDelay: 0
-  gameOver: {fileID: 0}
+  gameOver: {fileID: 1600159267}
 --- !u!1 &1188378606
 GameObject:
   m_ObjectHideFlags: 0
