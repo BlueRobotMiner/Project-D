@@ -16,6 +16,10 @@ public class PlayerController : MonoBehaviour
     [Tooltip("Extra distance below the capsule used to detect the ground.")]
     [SerializeField] private float groundCheckBuffer = 0.15f;
 
+    [Tooltip("Downward speed applied while grounded and not jumping, so the capsule " +
+             "follows slopes instead of skipping off them downhill.")]
+    [SerializeField] private float groundStickSpeed = 2f;
+
     [Tooltip("If true, WASD is relative to the camera. If false, relative to world axes.")]
     [SerializeField] private bool cameraRelative = true;
 
@@ -38,6 +42,10 @@ public class PlayerController : MonoBehaviour
 
     // True when a downward ray from the capsule center hits something solid.
     private bool isGrounded;
+
+    // Short grace window after a jump where upward velocity must not be stripped,
+    // including when FixedUpdate runs more than once in a frame.
+    private float jumpProtectTimer;
 
     // Current left/right facing angle, driven by the mouse.
     private float yaw;
@@ -92,6 +100,9 @@ public class PlayerController : MonoBehaviour
         {
             // VelocityChange ignores mass, so jump height stays consistent.
             rb.AddForce(Vector3.up * jumpSpeed, ForceMode.VelocityChange);
+
+            // Don't let the slope-stick clamp below eat the jump next step.
+            jumpProtectTimer = 0.15f;
         }
 
         // E is the interact key from the GDD.
@@ -167,6 +178,25 @@ public class PlayerController : MonoBehaviour
             moveDir.x * moveSpeed,
             rb.velocity.y,
             moveDir.z * moveSpeed);
+
+        // Slopes: the solver pushes the capsule up along the surface normal.
+        // We keep that upward velocity, so stopping on a ramp made the player
+        // hop once and fall back. If we're grounded and didn't just jump,
+        // strip that upward push.
+        if (jumpProtectTimer > 0f)
+        {
+            jumpProtectTimer -= Time.fixedDeltaTime;
+        }
+        else if (isGrounded && rb.velocity.y > -Mathf.Abs(groundStickSpeed))
+        {
+            // Press into the surface while walking. Zeroing only the upward
+            // part fixed the uphill hop, but downhill the capsule still
+            // skipped off the ramp; the downward stick keeps it glued.
+            rb.velocity = new Vector3(
+                rb.velocity.x,
+                -Mathf.Abs(groundStickSpeed),
+                rb.velocity.z);
+        }
     }
 
     // Called by TemporalRecorder when a rewind snaps the player to the anchor.
