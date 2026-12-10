@@ -87,6 +87,12 @@ public class TemporalRecorder : MonoBehaviour
 
     private void Update()
     {
+        // The game-over sequence owns input and the player transform.
+        if (ChamberGameOver.InputLocked)
+        {
+            return;
+        }
+
         // F works at any time: freeze / unfreeze the newest echo.
         if (Input.GetKeyDown(toggleEchoKey))
         {
@@ -115,6 +121,12 @@ public class TemporalRecorder : MonoBehaviour
 
     private void FixedUpdate()
     {
+        // Never record or scrub while the game-over rewind drives the player.
+        if (ChamberGameOver.InputLocked)
+        {
+            return;
+        }
+
         if (isRewinding)
         {
             StepRewind();

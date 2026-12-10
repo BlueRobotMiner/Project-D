@@ -50,6 +50,13 @@ public class LevelPortal : MonoBehaviour
 
     private void OnTriggerEnter(Collider other)
     {
+        // The game-over rewind flies the player backward through the level;
+        // never load a scene in the middle of it.
+        if (ChamberGameOver.InputLocked)
+        {
+            return;
+        }
+
         if (loading)
         {
             return;

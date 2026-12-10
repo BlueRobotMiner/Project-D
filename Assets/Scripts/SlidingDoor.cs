@@ -23,7 +23,10 @@ public class SlidingDoor : MonoBehaviour
     // Plates currently pressing this door. Any single one keeps it open.
     private readonly HashSet<PressurePlate> pressedPlates = new HashSet<PressurePlate>();
 
-    public bool IsOpen => pressedPlates.Count > 0 || (!closeWhenReleased && hasOpened);
+    // Buttons currently pressed. Any single one keeps it open.
+    private readonly HashSet<HoldButton> pressedButtons = new HashSet<HoldButton>();
+
+    public bool IsOpen => pressedPlates.Count > 0 || pressedButtons.Count > 0 || (!closeWhenReleased && hasOpened);
 
     private void Awake()
     {
@@ -47,6 +50,25 @@ public class SlidingDoor : MonoBehaviour
         else
         {
             pressedPlates.Remove(plate);
+        }
+    }
+
+    // Called by HoldButton whenever it is held or released.
+    // A latched button stays "pressed" from the door's point of view.
+    public void SetButtonHeld(HoldButton button, bool pressed)
+    {
+        if (button == null)
+        {
+            return;
+        }
+
+        if (pressed)
+        {
+            pressedButtons.Add(button);
+        }
+        else
+        {
+            pressedButtons.Remove(button);
         }
     }
 

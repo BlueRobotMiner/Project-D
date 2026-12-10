@@ -45,6 +45,9 @@ public class PlayerController : MonoBehaviour
     // False while a rewind is driving the player; input is ignored.
     private bool controlEnabled = true;
 
+    // The hold-object we grabbed with E, so releasing E can let go of it.
+    private IHoldInteractable heldInteractable;
+
     // Other systems (checkpoints) use this to ignore the player mid-rewind/recall.
     public bool IsInControl => controlEnabled;
 
@@ -91,10 +94,16 @@ public class PlayerController : MonoBehaviour
             rb.AddForce(Vector3.up * jumpSpeed, ForceMode.VelocityChange);
         }
 
-        // E is the interact key from the GDD (left click can be added later).
+        // E is the interact key from the GDD.
+        // Down presses and grabs; up releases whatever was being held.
         if (Input.GetKeyDown(KeyCode.E))
         {
-            TryInteract();
+            BeginInteract();
+        }
+
+        if (Input.GetKeyUp(KeyCode.E))
+        {
+            ReleaseHeld();
         }
 
         // Temporary escape hatch so you can free the cursor while testing.
@@ -163,6 +172,9 @@ public class PlayerController : MonoBehaviour
     // Called by TemporalRecorder when a rewind snaps the player to the anchor.
     public void Teleport(Vector3 position, Quaternion rotation)
     {
+        // A teleport (checkpoint recall) breaks the look contact, so let go.
+        ReleaseHeld();
+
         // Kill leftover movement so the player doesn't keep sliding after the snap.
         rb.velocity = Vector3.zero;
         rb.angularVelocity = Vector3.zero;
@@ -184,6 +196,9 @@ public class PlayerController : MonoBehaviour
 
     public void BeginRewind()
     {
+        // Never leave a button held down while the recorder drives the body.
+        ReleaseHeld();
+
         // Lock input and switch to kinematic so gravity/collisions
         // don't fight the scripted backward path.
         controlEnabled = false;
@@ -226,6 +241,8 @@ public class PlayerController : MonoBehaviour
 
         if (!enabled)
         {
+            // Losing control (rewind, recall, level intro) must drop any hold.
+            ReleaseHeld();
             rb.velocity = Vector3.zero;
             rb.angularVelocity = Vector3.zero;
         }
@@ -246,12 +263,59 @@ public class PlayerController : MonoBehaviour
         // which is the physics-safe way to turn a Rigidbody.
     }
 
-    private void TryInteract()
+    // E down: press what we're looking at, and grab it if it supports holding.
+    private void BeginInteract()
     {
+        if (!TryFindInteractable(out IInteractable interactable, out IHoldInteractable holdable))
+        {
+            return;
+        }
+
+        // One-frame press (normal buttons, levers).
+        if (interactable != null)
+        {
+            interactable.Interact(gameObject);
+        }
+
+        // Continuous hold (bridges, doors held open).
+        if (holdable != null)
+        {
+            ReleaseHeld();   // never hold two things at once
+            heldInteractable = holdable;
+            heldInteractable.SetHeld(gameObject, true);
+        }
+    }
+
+    // E up, rewind, recall, or losing control: let go of whatever we held.
+    private void ReleaseHeld()
+    {
+        if (heldInteractable == null)
+        {
+            return;
+        }
+
+        // A destroyed object fakes null only through Unity's == operator,
+        // so check it as a Component before calling the interface method.
+        if (heldInteractable is MonoBehaviour mb && mb == null)
+        {
+            heldInteractable = null;
+            return;
+        }
+
+        heldInteractable.SetHeld(gameObject, false);
+        heldInteractable = null;
+    }
+
+    // Casts from the camera and returns the first interactable in reach.
+    private bool TryFindInteractable(out IInteractable interactable, out IHoldInteractable holdable)
+    {
+        interactable = null;
+        holdable = null;
+
         Camera cam = Camera.main;
         if (cam == null)
         {
-            return; // No camera means no aim direction.
+            return false; // No camera means no aim direction.
         }
 
         // Aim from the camera through the screen center (third-person style).
@@ -262,7 +326,7 @@ public class PlayerController : MonoBehaviour
         float maxDistance = Vector3.Distance(cam.transform.position, transform.position) + interactDistance;
 
         // RaycastAll lets us skip the player's own capsule and still hit
-        // whatever is behind it. Only runs when E is pressed, so allocation is fine.
+        // whatever is behind it. Only runs on E press, so allocation is fine.
         RaycastHit[] hits = Physics.RaycastAll(
             ray,
             maxDistance,
@@ -281,18 +345,22 @@ public class PlayerController : MonoBehaviour
                 continue;
             }
 
-            // Look for an IInteractable on the object or its parents.
-            IInteractable interactable = hit.collider.GetComponentInParent<IInteractable>();
-            if (interactable != null)
+            // Interfaces work with GetComponentInParent, so the script may sit
+            // on a parent object (e.g. a pivot above the button visual).
+            interactable = hit.collider.GetComponentInParent<IInteractable>();
+            holdable = hit.collider.GetComponentInParent<IHoldInteractable>();
+
+            if (interactable != null || holdable != null)
             {
-                interactable.Interact(gameObject);
-                return;
+                return true;
             }
 
             // First solid, non-interactable thing blocks the ray.
             Debug.Log($"Hit '{hit.collider.name}', but it is not interactable.");
-            return;
+            return false;
         }
+
+        return false;
     }
 
     private bool CheckGrounded()
