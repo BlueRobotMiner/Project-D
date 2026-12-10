@@ -12662,10 +12662,8 @@ MonoBehaviour:
   m_EditorClassIdentifier: 
   mainMenuPanel: {fileID: 798920107}
   settingsPanel: {fileID: 1153706745}
-  serverBrowserPanel: {fileID: 1236169512}
   creditsPanel: {fileID: 1623773355}
   settingsBackButton: {fileID: 2107184804}
-  browserBackButton: {fileID: 0}
   creditsBackButton: {fileID: 1793729361}
   prototypeSceneName: PlayGround
 --- !u!1 &1575871636
