@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 // A hazard volume that grows from its start position toward a configurable
@@ -5,6 +6,8 @@ using UnityEngine;
 // - Horizontal end point = a wall closing in.
 // - End point straight up = lava rising from the floor.
 // The cube's other two axes keep their size as the cross-section.
+// Anything the zone touches is destroyed: the player ends the run, and past
+// selves (echoes) are eaten, so they cannot hold plates inside the hazard.
 public class HurtZone : MonoBehaviour
 {
     public enum GrowthSource
@@ -164,6 +167,12 @@ public class HurtZone : MonoBehaviour
             return;
         }
 
+        Bounds zone = box.bounds;
+
+        // Echoes are consumed first: the hazard eats past selves even while a
+        // rewind owns the live player, so they cannot be parked on a plate.
+        ConsumeEchoes(zone);
+
         // The player may spawn or be swapped after this zone's Awake.
         if (player == null)
         {
@@ -183,8 +192,6 @@ public class HurtZone : MonoBehaviour
         // Direct test: does the growing zone touch any of the player's colliders?
         // No OverlapBox buffer, so a big zone overlapping the whole level can
         // never push the player out of the result list.
-        Bounds zone = box.bounds;
-
         for (int i = 0; i < playerColliders.Length; i++)
         {
             Collider hit = playerColliders[i];
@@ -198,6 +205,37 @@ public class HurtZone : MonoBehaviour
                 TriggerGameOver();
                 return;
             }
+        }
+    }
+
+    // Destroys any echo the zone is touching. The recorder already drops
+    // destroyed echoes from its list, so a new take can be recorded right away.
+    private void ConsumeEchoes(Bounds zone)
+    {
+        List<GhostEcho> echoes = GhostEcho.All;
+
+        // Backwards: removing an entry must not skip the next one.
+        for (int i = echoes.Count - 1; i >= 0; i--)
+        {
+            GhostEcho echo = echoes[i];
+            if (echo == null)
+            {
+                continue;
+            }
+
+            Collider col = echo.GetComponent<Collider>();
+            if (col == null)
+            {
+                continue;
+            }
+
+            if (!zone.Intersects(col.bounds))
+            {
+                continue;
+            }
+
+            Debug.Log("Hurt zone consumed an echo.");
+            Destroy(echo.gameObject);
         }
     }
 
