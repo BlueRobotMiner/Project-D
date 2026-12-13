@@ -113,3 +113,7 @@ MonoBehaviour:
   openOffset: {x: 0, y: 3.5, z: 0}
   moveSpeed: 3
   closeWhenReleased: 1
+  secondPanel: {fileID: 0}
+  secondOpenOffset: {x: 0, y: 3, z: 0}
+  requireMultiplePlates: 0
+  platesRequired: 2

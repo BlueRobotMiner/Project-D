@@ -37,8 +37,18 @@ public class PlayerController : MonoBehaviour
     [Tooltip("Which layers can be interacted with. Default = everything.")]
     [SerializeField] private LayerMask interactMask = ~0;
 
+    [Header("Audio")]
+    [Tooltip("Seconds between footsteps while running at full speed.")]
+    [SerializeField] private float stepInterval = 0.4f;
+
+    [Tooltip("Horizontal speed below this counts as standing still, so no steps.")]
+    [SerializeField] private float minStepSpeed = 0.5f;
+
     private Rigidbody rb;
     private CapsuleCollider capsule;
+
+    // Counts down to the next footstep. Only ticks while grounded and moving.
+    private float stepTimer;
 
     // True when a downward ray from the capsule center hits something solid.
     private bool isGrounded;
@@ -183,6 +193,40 @@ public class PlayerController : MonoBehaviour
                 rb.velocity.x,
                 -Mathf.Abs(groundStickSpeed),
                 rb.velocity.z);
+        }
+
+        // Play a step every time the timer runs out while walking/running.
+        UpdateFootsteps();
+    }
+
+    // Footsteps are distance-based in feel: running makes more steps per second
+    // than walking, and standing still makes none.
+    private void UpdateFootsteps()
+    {
+        // Only the horizontal part counts; falling must not trigger steps.
+        float horizontalSpeed = new Vector2(rb.velocity.x, rb.velocity.z).magnitude;
+
+        if (!isGrounded || horizontalSpeed < minStepSpeed)
+        {
+            // Half a cycle, so the first step when moving starts comes quickly.
+            stepTimer = stepInterval * 0.5f;
+            return;
+        }
+
+        // 1.0 at full run speed, slower when walking.
+        float speedFactor = Mathf.Clamp(
+            horizontalSpeed / Mathf.Max(0.01f, moveSpeed),
+            0.25f,
+            1.5f);
+
+        stepTimer -= Time.fixedDeltaTime * speedFactor;
+
+        if (stepTimer <= 0f)
+        {
+            stepTimer = stepInterval;
+
+            // 3D one-shot at the player's feet; does nothing if no clip is set.
+            AudioManager.Footstep(transform.position);
         }
     }
 

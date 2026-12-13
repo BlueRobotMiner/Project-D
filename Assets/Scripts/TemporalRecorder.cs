@@ -177,6 +177,9 @@ public class TemporalRecorder : MonoBehaviour
         head = 0;
         IsRecording = true;
 
+        // Start sound + the looping record hum.
+        AudioManager.OnRecordStarted();
+
         // Drop the anchor exactly where the player is standing right now.
         AnchorPosition = transform.position;
         AnchorRotation = transform.rotation;
@@ -197,6 +200,9 @@ public class TemporalRecorder : MonoBehaviour
 
         IsRecording = false;
         Debug.Log($"Recording stopped: {count} frames, {RecordedDuration:F2}s.");
+
+        // Cancel the record hum. Harmless if it was never playing.
+        AudioManager.OnRecordStopped();
     }
 
     // Ends the take: copies the frames, then starts the reverse scrub.
@@ -208,6 +214,10 @@ public class TemporalRecorder : MonoBehaviour
         }
 
         IsRecording = false;
+
+        // The take is over, so the hum stops. StartRewind restarts the rewind
+        // loop for the scrubbing phase.
+        AudioManager.OnRecordStopped();
 
         if (count == 0)
         {
@@ -286,6 +296,9 @@ public class TemporalRecorder : MonoBehaviour
         rewindTakeDuration = takeDuration;
         isRewinding = true;
 
+        // Scrub loop starts now and runs until the echo spawns.
+        AudioManager.OnRewindStarted();
+
         // Lock player input and make the body kinematic for the scripted path.
         if (player != null)
         {
@@ -340,6 +353,9 @@ public class TemporalRecorder : MonoBehaviour
     private void FinishRewind()
     {
         isRewinding = false;
+
+        // Echo spawned: the reverse scrub sound is done.
+        AudioManager.OnRewindFinished();
 
         Frame anchor = rewindFrames[0];
 
@@ -454,5 +470,10 @@ public class TemporalRecorder : MonoBehaviour
         count = 0;
         head = 0;
         IsRecording = false;
+
+        // Reset / respawn can wipe a take mid-flight; silence both temporal
+        // loops so a rewind sound can never get stuck on.
+        AudioManager.OnRecordStopped();
+        AudioManager.OnRewindFinished();
     }
 }

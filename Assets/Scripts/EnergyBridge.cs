@@ -1,4 +1,5 @@
 using UnityEngine;
+using UnityEngine.Rendering;
 
 // Energy bridge: a solid slab that grows from a start point toward an end
 // point, and retracts when its trigger source is released.
@@ -62,10 +63,14 @@ public class EnergyBridge : MonoBehaviour
              "dims like failing power; a pressed source makes it solid.")]
     [SerializeField] private bool unstableWhenIdle = false;
 
+    [Tooltip("Seconds the bridge stays solid after the source is released before it " +
+             "starts flickering and dropping collision. This is the sprint window.")]
+    [SerializeField] private float fizzleDelay = 2f;
+
     [Tooltip("Flicker speed in cycles per second.")]
     [SerializeField] private float pulseSpeed = 1.5f;
 
-    [Tooltip("How dim/transparent the bridge gets at the bottom of the pulse.")]
+    [Tooltip("How see-through the bridge gets at the dim part of the pulse.")]
     [Range(0f, 1f)]
     [SerializeField] private float minAlpha = 0.15f;
 
@@ -78,7 +83,18 @@ public class EnergyBridge : MonoBehaviour
     [SerializeField] private float solidThreshold = 0.35f;
 
     [Header("Feedback")]
+    [Tooltip("Keep the colour of the material you assigned. Idle/active then only " +
+             "change brightness and transparency instead of replacing the colour.")]
+    [SerializeField] private bool useMaterialColor = true;
+
+    [Tooltip("How see-through the bridge is while it is solid and active.")]
+    [Range(0f, 1f)]
+    [SerializeField] private float activeAlpha = 1f;
+
+    [Tooltip("Used only when Use Material Color is OFF.")]
     [SerializeField] private Color idleColor = new Color(0.35f, 0.8f, 1f);
+
+    [Tooltip("Used only when Use Material Color is OFF.")]
     [SerializeField] private Color activeColor = new Color(0.2f, 1f, 0.9f);
 
     private BoxCollider box;
@@ -103,6 +119,14 @@ public class EnergyBridge : MonoBehaviour
     private MaterialPropertyBlock colorBlock;
     private bool wasSolidVisual;
 
+    // Our own material copy (the assigned one is shared between bridges, and
+    // each bridge fades independently). baseColor keeps the look you authored.
+    private Material bridgeMaterial;
+    private Color baseColor = Color.white;
+
+    // Counts down after the source is released in unstable mode.
+    private float fizzleTimer;
+
     public float Length => length;
     public bool IsExtended => fullLength > 0f && length >= fullLength - 0.05f;
 
@@ -110,6 +134,9 @@ public class EnergyBridge : MonoBehaviour
     {
         bridgeRenderer = GetComponent<Renderer>();
         baseScale = transform.localScale;
+
+        // Fading needs a material that actually blends by alpha.
+        BuildTransparentMaterial();
 
         // The player must be able to stand on it, so it is a SOLID collider.
         box = GetComponent<BoxCollider>();
@@ -176,7 +203,70 @@ public class EnergyBridge : MonoBehaviour
         wasSolidVisual = lastActive;
 
         ApplyTransform();
-        SetColor(lastActive ? activeColor : idleColor);
+        SetColor(Look(lastActive ? activeColor : idleColor, lastActive ? activeAlpha : minAlpha));
+    }
+
+    // Copies the assigned material and switches it to alpha blending, so a bridge
+    // can fade to see-through without flattening the look you set up.
+    // Works for URP Lit (_Surface) and falls back to the built-in Standard (_Mode).
+    private void BuildTransparentMaterial()
+    {
+        if (bridgeRenderer == null || bridgeRenderer.sharedMaterial == null)
+        {
+            return;
+        }
+
+        Material source = bridgeRenderer.sharedMaterial;
+        bridgeMaterial = new Material(source);
+        bridgeMaterial.name = source.name + " (Bridge)";
+
+        // Remember the authored colour; this is what "Use Material Color" keeps.
+        if (bridgeMaterial.HasProperty("_BaseColor"))
+        {
+            baseColor = bridgeMaterial.GetColor("_BaseColor");
+        }
+        else if (bridgeMaterial.HasProperty("_Color"))
+        {
+            baseColor = bridgeMaterial.GetColor("_Color");
+        }
+
+        // URP Lit
+        if (bridgeMaterial.HasProperty("_Surface"))
+        {
+            bridgeMaterial.SetFloat("_Surface", 1f);   // transparent
+            bridgeMaterial.SetFloat("_Blend", 0f);     // alpha blend
+            bridgeMaterial.EnableKeyword("_SURFACE_TYPE_TRANSPARENT");
+            bridgeMaterial.DisableKeyword("_ALPHATEST_ON");
+        }
+
+        // Built-in Standard
+        if (bridgeMaterial.HasProperty("_Mode"))
+        {
+            bridgeMaterial.SetFloat("_Mode", 3f);      // transparent
+            bridgeMaterial.EnableKeyword("_ALPHABLEND_ON");
+            bridgeMaterial.DisableKeyword("_ALPHATEST_ON");
+            bridgeMaterial.DisableKeyword("_ALPHAPREMULTIPLY_ON");
+        }
+
+        if (bridgeMaterial.HasProperty("_SrcBlend"))
+        {
+            bridgeMaterial.SetFloat("_SrcBlend", (float)BlendMode.SrcAlpha);
+        }
+
+        if (bridgeMaterial.HasProperty("_DstBlend"))
+        {
+            bridgeMaterial.SetFloat("_DstBlend", (float)BlendMode.OneMinusSrcAlpha);
+        }
+
+        if (bridgeMaterial.HasProperty("_ZWrite"))
+        {
+            bridgeMaterial.SetFloat("_ZWrite", 0f);
+        }
+
+        bridgeMaterial.renderQueue = (int)RenderQueue.Transparent;
+        bridgeMaterial.SetOverrideTag("RenderType", "Transparent");
+
+        bridgeRenderer.sharedMaterial = bridgeMaterial;
     }
 
     private void FixedUpdate()
@@ -188,16 +278,27 @@ public class EnergyBridge : MonoBehaviour
 
         bool active = IsSourceActive();
 
-        // Unstable mode: never retracts. It flickers until a source is pressed.
+        // Unstable mode: never retracts. It flickers until a source is pressed,
+        // but holds solid for Fizzle Delay after the source is released.
         if (unstableWhenIdle)
         {
             lastActive = active;
+
+            if (active)
+            {
+                // Pressed: refill the sprint window.
+                fizzleTimer = Mathf.Max(0f, fizzleDelay);
+            }
+            else if (fizzleTimer > 0f)
+            {
+                fizzleTimer -= Time.fixedDeltaTime;
+            }
 
             // Full length: MoveTowards keeps it there without a hard snap.
             length = Mathf.MoveTowards(length, fullLength, extendSpeed * Time.fixedDeltaTime);
 
             ApplyTransform();
-            UpdateUnstableVisual(active);
+            UpdateUnstableVisual(active, !active && fizzleTimer > 0f);
             return;
         }
 
@@ -206,7 +307,7 @@ public class EnergyBridge : MonoBehaviour
         {
             lastActive = active;
             stateTimer = active ? extendDelay : retractDelay;
-            SetColor(active ? activeColor : idleColor);
+            SetColor(Look(active ? activeColor : idleColor, active ? activeAlpha : minAlpha));
         }
 
         if (stateTimer > 0f)
@@ -274,16 +375,16 @@ public class EnergyBridge : MonoBehaviour
         return false;
     }
 
-    // Flicker between dim and solid while no source is pressed.
-    private void UpdateUnstableVisual(bool active)
+    // Solid while pressed, then solid through the fizzle grace, then flickers.
+    private void UpdateUnstableVisual(bool active, bool fizzling)
     {
-        if (active)
+        if (active || fizzling)
         {
-            // Pressed: steady, fully lit, always solid.
+            // Steady, fully lit, always solid.
             if (!wasSolidVisual)
             {
                 wasSolidVisual = true;
-                SetColor(activeColor);
+                SetColor(Look(activeColor, activeAlpha));
             }
 
             if (box != null && !box.enabled)
@@ -299,22 +400,36 @@ public class EnergyBridge : MonoBehaviour
         // 0..1 sine pulse.
         float p = 0.5f + 0.5f * Mathf.Sin(Time.time * pulseSpeed * Mathf.PI * 2f);
 
-        Color dim = idleColor;
+        // Alpha does the fading when the material colour is kept; the flat
+        // colour path also dims the RGB so it reads on an opaque blend.
+        float alpha = Mathf.Lerp(minAlpha, activeAlpha, p);
 
-        // Alpha only does something on transparent materials, so dim the RGB
-        // too - that reads as a fade on URP Lit as well.
-        float brightness = Mathf.Lerp(0.3f, 1f, p);
-        dim.r *= brightness;
-        dim.g *= brightness;
-        dim.b *= brightness;
-        dim.a = Mathf.Lerp(minAlpha, 1f, p);
+        Color dim = useMaterialColor ? baseColor : idleColor;
 
+        if (!useMaterialColor)
+        {
+            float brightness = Mathf.Lerp(0.3f, 1f, p);
+            dim.r *= brightness;
+            dim.g *= brightness;
+            dim.b *= brightness;
+        }
+
+        dim.a = alpha;
         SetColor(dim);
 
         if (box != null)
         {
             box.enabled = !unstableLosesCollision || p >= solidThreshold;
         }
+    }
+
+    // Picks the RGB to draw: the assigned material's colour, or the flat
+    // idle/active tint. Alpha always comes from the bridge's own state.
+    private Color Look(Color tint, float alpha)
+    {
+        Color color = useMaterialColor ? baseColor : tint;
+        color.a = alpha;
+        return color;
     }
 
     private void SetColor(Color color)
@@ -333,6 +448,15 @@ public class EnergyBridge : MonoBehaviour
         colorBlock.SetColor("_BaseColor", color);
         colorBlock.SetColor("_Color", color);
         bridgeRenderer.SetPropertyBlock(colorBlock);
+    }
+
+    private void OnDestroy()
+    {
+        // The material copy belongs to this bridge only.
+        if (bridgeMaterial != null)
+        {
+            Destroy(bridgeMaterial);
+        }
     }
 
     private void OnDrawGizmosSelected()

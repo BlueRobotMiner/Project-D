@@ -51,7 +51,17 @@ public class MenuNavigator : MonoBehaviour
     public void OnPlay()     => LoadPrototype();
     public void OnSettings() => Show(settingsPanel);
     public void OnCredits()  => Show(creditsPanel);
-    public void OnQuit()     => Application.Quit();
+    public void OnQuit()
+    {
+        // A build closes when Quit is pressed. In the Editor Application.Quit()
+        // is silently ignored, so stop Play mode instead - otherwise the button
+        // looks broken while you are testing.
+#if UNITY_EDITOR
+        UnityEditor.EditorApplication.isPlaying = false;
+#else
+        Application.Quit();
+#endif
+    }
     public void OnBack()     => Back();
 
     public void LoadPrototype()
