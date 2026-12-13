@@ -19,6 +19,9 @@ public class ChamberTimer : MonoBehaviour
     private float multiplier = 1f;
     private bool expired;
 
+    // Real run time spent in the chamber (pauses and menu freezes don't count).
+    private float elapsed;
+
     // Visible refund while the player rewinds: the clock counts up.
     private float refundRemaining;
     private float refundRate;
@@ -26,6 +29,7 @@ public class ChamberTimer : MonoBehaviour
 
     public float TimeRemaining => timeRemaining;
     public float StartingTime => startingTime;
+    public float Elapsed => elapsed;
     public bool IsExpired => expired;
     public float Multiplier => multiplier;
 
@@ -47,6 +51,10 @@ public class ChamberTimer : MonoBehaviour
         {
             return;
         }
+
+        // "Time elapsed" for the stats screens. Refunds only move TimeRemaining,
+        // so this keeps counting the real run length.
+        elapsed += Time.deltaTime;
 
         // While rewinding, count the clock UP instead of down so the
         // refund is visible for the whole reverse scrub.

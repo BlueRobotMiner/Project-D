@@ -116,19 +116,6 @@ public class PlayerController : MonoBehaviour
         {
             ReleaseHeld();
         }
-
-        // Temporary escape hatch so you can free the cursor while testing.
-        // The real Pause Menu card will take this over.
-        if (Input.GetKeyDown(KeyCode.Escape))
-        {
-            Cursor.lockState = CursorLockMode.None;
-        }
-
-        // Temporary: click the Game view to re-lock the cursor after Esc.
-        if (Cursor.lockState != CursorLockMode.Locked && Input.GetMouseButtonDown(0))
-        {
-            Cursor.lockState = CursorLockMode.Locked;
-        }
     }
 
     private void FixedUpdate()

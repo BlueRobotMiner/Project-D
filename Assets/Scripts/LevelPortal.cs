@@ -52,7 +52,7 @@ public class LevelPortal : MonoBehaviour
     {
         // The game-over rewind flies the player backward through the level;
         // never load a scene in the middle of it.
-        if (ChamberGameOver.InputLocked)
+        if (ChamberGameOver.InputLocked || RunMenuController.MenuOpen)
         {
             return;
         }
@@ -66,6 +66,17 @@ public class LevelPortal : MonoBehaviour
         // so only the real player can finish the level.
         if (other.GetComponentInParent<PlayerController>() == null)
         {
+            return;
+        }
+
+        // The win screen now lives in the scene: show the stats panel instead
+        // of loading anything. Scene loading is kept only as a fallback for a
+        // scene that has no RunMenuController yet.
+        RunMenuController menus = RunMenuController.Instance;
+        if (menus != null)
+        {
+            loading = true;
+            menus.ShowLevelComplete();
             return;
         }
 

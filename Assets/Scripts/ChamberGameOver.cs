@@ -58,6 +58,13 @@ public class ChamberGameOver : MonoBehaviour
     private bool isRewinding;
     private float rewindElapsed;
 
+    // Why the run ended. Shown on the game-over panel.
+    private string cause = "CHRONO-STABILITY DEPLETED";
+
+    // True once RunMenuController takes over the panel, so the old R-reload
+    // handler below stops fighting the menu's own R shortcut.
+    private bool delegatedToMenu;
+
     private void Awake()
     {
         // A freshly loaded scene must always start unlocked.
@@ -119,7 +126,8 @@ public class ChamberGameOver : MonoBehaviour
 
         if (gameOver)
         {
-            if (Input.GetKeyDown(retryKey))
+            // Once the menu panel is up, R belongs to RunMenuController.
+            if (!delegatedToMenu && Input.GetKeyDown(retryKey))
             {
                 Reload();
             }
@@ -134,11 +142,18 @@ public class ChamberGameOver : MonoBehaviour
     // Called by the timer, by HurtZone, or manually.
     public void TriggerGameOver()
     {
+        TriggerGameOver("CHRONO-STABILITY DEPLETED");
+    }
+
+    // Same sequence, plus the reason shown on the game-over screen.
+    public void TriggerGameOver(string causeText)
+    {
         if (gameOver || isRewinding)
         {
             return;
         }
 
+        cause = string.IsNullOrEmpty(causeText) ? "CHRONO-STABILITY DEPLETED" : causeText;
         gameOver = true;
         InputLocked = true;
 
@@ -236,6 +251,17 @@ public class ChamberGameOver : MonoBehaviour
 
     private void ShowOverlay()
     {
+        // The scene's menu system owns the panel now (stats, buttons, input lock).
+        RunMenuController menus = RunMenuController.Instance;
+
+        if (menus != null)
+        {
+            delegatedToMenu = true;
+            menus.ShowGameOver(cause);
+            return;
+        }
+
+        // Fallback for a scene without RunMenuController: the old simple overlay.
         if (overlayPanel != null)
         {
             overlayPanel.SetActive(true);

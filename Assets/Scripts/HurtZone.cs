@@ -31,6 +31,9 @@ public class HurtZone : MonoBehaviour
     [Tooltip("Leave empty to auto-find ChamberGameOver.")]
     [SerializeField] private ChamberGameOver gameOver;
 
+    [Tooltip("Leave empty to auto-find the PlayerController.")]
+    [SerializeField] private PlayerController player;
+
     // 0 = collapsed at the start, 1 = reached the end point.
     public float Progress { get; private set; }
 
@@ -45,8 +48,9 @@ public class HurtZone : MonoBehaviour
     private float elapsed;
     private bool triggered;
 
-    // Reused buffer so the overlap check allocates no garbage.
-    private readonly Collider[] hits = new Collider[16];
+    // The player's own colliders, cached once. Testing these against the zone
+    // is exact and cannot miss the player the way a capped OverlapBox buffer can.
+    private Collider[] playerColliders = new Collider[0];
 
     private void Awake()
     {
@@ -65,6 +69,8 @@ public class HurtZone : MonoBehaviour
         {
             gameOver = FindObjectOfType<ChamberGameOver>();
         }
+
+        CachePlayer();
 
         // Remember the starting slab so the near face stays put.
         baseScale = transform.localScale;
@@ -158,31 +164,54 @@ public class HurtZone : MonoBehaviour
             return;
         }
 
-        // Manual overlap: reliable when the trigger grows into the player.
-        Bounds b = box.bounds;
-        int count = Physics.OverlapBoxNonAlloc(
-            b.center,
-            b.extents,
-            hits,
-            transform.rotation,
-            ~0,
-            QueryTriggerInteraction.Collide);
-
-        for (int i = 0; i < count; i++)
+        // The player may spawn or be swapped after this zone's Awake.
+        if (player == null)
         {
-            Collider hit = hits[i];
-            if (hit == null)
+            CachePlayer();
+            if (player == null)
+            {
+                return;
+            }
+        }
+
+        // Ignore the player while a rewind / panel owns the body.
+        if (!player.IsInControl)
+        {
+            return;
+        }
+
+        // Direct test: does the growing zone touch any of the player's colliders?
+        // No OverlapBox buffer, so a big zone overlapping the whole level can
+        // never push the player out of the result list.
+        Bounds zone = box.bounds;
+
+        for (int i = 0; i < playerColliders.Length; i++)
+        {
+            Collider hit = playerColliders[i];
+            if (hit == null || !hit.enabled)
             {
                 continue;
             }
 
-            PlayerController player = hit.GetComponentInParent<PlayerController>();
-            if (player != null && player.IsInControl)
+            if (zone.Intersects(hit.bounds))
             {
                 TriggerGameOver();
                 return;
             }
         }
+    }
+
+    // Finds the live player once and remembers its colliders.
+    private void CachePlayer()
+    {
+        if (player == null)
+        {
+            player = FindObjectOfType<PlayerController>();
+        }
+
+        playerColliders = player != null
+            ? player.GetComponentsInChildren<Collider>(true)
+            : new Collider[0];
     }
 
     private void TriggerGameOver()
@@ -192,7 +221,7 @@ public class HurtZone : MonoBehaviour
 
         if (gameOver != null)
         {
-            gameOver.TriggerGameOver();
+            gameOver.TriggerGameOver("HAZARD CONTACT - HURT ZONE");
         }
     }
 }

@@ -57,6 +57,8 @@ public class TemporalRecorder : MonoBehaviour
     private bool isRewinding;
     private Frame[] rewindFrames;
     private float rewindCursor;
+    private float rewindTotalFrames;     // frames.Length - 1 for the current scrub
+    private float rewindTakeDuration;    // length of the take being scrubbed back
 
     // Active echoes in spawn order (last = newest).
     private readonly List<GhostEcho> activeEchoes = new List<GhostEcho>();
@@ -64,6 +66,9 @@ public class TemporalRecorder : MonoBehaviour
     public bool IsRecording { get; private set; }
     public bool IsRewinding => isRewinding;
     public bool HasRecording => count > 0;
+
+    // Echoes spawned this run. Shown as "LOOPS" on the pause / game over screens.
+    public int LoopsUsed { get; private set; }
 
     // Anchor = where the player stood the moment recording started.
     public Vector3 AnchorPosition { get; private set; }
@@ -73,6 +78,29 @@ public class TemporalRecorder : MonoBehaviour
     public float SampleRate => 1f / Time.fixedDeltaTime;
 
     public float RecordedDuration => count > 1 ? (count - 1) / SampleRate : 0f;
+
+    // ---- read by the HUD ----
+
+    // How long a take is allowed to run (the 8s window).
+    public float MaxDuration => maxDuration;
+
+    // Seconds recorded in the take that is running right now. 0 when idle.
+    public float RecordingTime => IsRecording ? RecordedDuration : 0f;
+
+    // 0 = just pressed Q, 1 = the 8s window is full.
+    public float RecordingProgress =>
+        maxDuration > 0f ? Mathf.Clamp01(RecordingTime / maxDuration) : 0f;
+
+    // 0 = the scrub just started, 1 = the player is back at the anchor.
+    // Stays 0 when not rewinding.
+    public float RewindProgress =>
+        isRewinding && rewindTotalFrames > 0f
+            ? Mathf.Clamp01(1f - (rewindCursor / rewindTotalFrames))
+            : 0f;
+
+    // Length of the take currently being scrubbed back, so the HUD can count
+    // down from it instead of from the 8s maximum.
+    public float RewindTakeDuration => isRewinding ? rewindTakeDuration : 0f;
 
     private void Awake()
     {
@@ -88,7 +116,8 @@ public class TemporalRecorder : MonoBehaviour
     private void Update()
     {
         // The game-over sequence owns input and the player transform.
-        if (ChamberGameOver.InputLocked)
+        // A pause / complete / game-over panel also freezes recording.
+        if (ChamberGameOver.InputLocked || RunMenuController.MenuOpen)
         {
             return;
         }
@@ -121,8 +150,9 @@ public class TemporalRecorder : MonoBehaviour
 
     private void FixedUpdate()
     {
-        // Never record or scrub while the game-over rewind drives the player.
-        if (ChamberGameOver.InputLocked)
+        // Never record or scrub while the game-over rewind drives the player,
+        // or while a menu is on screen.
+        if (ChamberGameOver.InputLocked || RunMenuController.MenuOpen)
         {
             return;
         }
@@ -252,6 +282,8 @@ public class TemporalRecorder : MonoBehaviour
     {
         rewindFrames = frames;
         rewindCursor = frames.Length - 1;
+        rewindTotalFrames = frames.Length - 1;
+        rewindTakeDuration = takeDuration;
         isRewinding = true;
 
         // Lock player input and make the body kinematic for the scripted path.
@@ -361,6 +393,8 @@ public class TemporalRecorder : MonoBehaviour
         GhostEcho echo = ghost.AddComponent<GhostEcho>();
         echo.Initialize(frames, echoLoopDelay, autoPause);
         activeEchoes.Add(echo);
+
+        LoopsUsed++;
 
         // Auto-paused takes have no rewind to show, so refund instantly.
         if (autoPause && chamberTimer != null)
