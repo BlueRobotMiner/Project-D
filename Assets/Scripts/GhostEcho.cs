@@ -74,8 +74,8 @@ public class GhostEcho : MonoBehaviour
         TintGhost();
     }
 
-    // Copies the default capsule material and switches it to alpha blending, so
-    // the echo looks like a see-through past self instead of a solid body.
+    // Copies the capsule's material and switches it to alpha blending, so the
+    // echo looks like a see-through past self instead of a solid body.
     // Works for URP Lit (_Surface) and falls back to the built-in Standard (_Mode).
     private void BuildTransparentMaterial()
     {
@@ -85,6 +85,23 @@ public class GhostEcho : MonoBehaviour
         }
 
         Material source = ghostRenderer.sharedMaterial;
+
+        // In a BUILD, CreatePrimitive hands the capsule the built-in Standard
+        // shader, which URP cannot render - the echo shows up PINK (magenta).
+        // The Editor resolves the primitive's default through the active
+        // pipeline instead, which is why this only breaks once built. If the
+        // source is not a URP shader, rebuild from the project's URP Lit
+        // shader; it ships in the build because the player and bridges use it.
+        if (!source.shader.name.StartsWith("Universal"))
+        {
+            Shader urpLit = Shader.Find("Universal Render Pipeline/Lit");
+
+            if (urpLit != null)
+            {
+                source = new Material(urpLit);
+            }
+        }
+
         ghostMaterial = new Material(source);
         ghostMaterial.name = source.name + " (Echo)";
 
